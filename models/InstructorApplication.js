@@ -94,6 +94,14 @@ const instructorApplicationSchema = new mongoose.Schema({
   lastOtpSentAt: {
     type: Date,
     default: null
+  },
+  otpAttempts: {
+    type: Number,
+    default: 0
+  },
+  otpLockedUntil: {
+    type: Date,
+    default: null
   }
 }, {
   timestamps: true

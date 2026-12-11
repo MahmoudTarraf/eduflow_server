@@ -1,6 +1,15 @@
 const { sendEmail } = require('./sendEmail');
 
-// Email notification functions for major events
+// Escape HTML to prevent injection in email templates
+const escapeHtml = (str) => {
+  if (typeof str !== 'string') return '';
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+};
 
 // Send email when instructor account is approved
 const sendInstructorApprovalEmail = async (instructorEmail, instructorName) => {
@@ -10,13 +19,13 @@ const sendInstructorApprovalEmail = async (instructorEmail, instructorName) => {
       subject: 'Your Instructor Account Has Been Approved!',
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #4F46E5;">Congratulations, ${instructorName}!</h2>
+          <h2 style="color: #4F46E5;">Congratulations, ${escapeHtml(instructorName)}!</h2>
           <p>Your instructor account has been approved. You can now start creating courses and teaching students.</p>
           <p>Login to your dashboard to get started:</p>
           <a href="${process.env.CLIENT_URL}/login" style="display: inline-block; background-color: #4F46E5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; margin-top: 10px;">
             Login to Dashboard
           </a>
-          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${process.env.FROM_NAME} Team</p>
+          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${escapeHtml(process.env.FROM_NAME || 'EduFlow')} Team</p>
         </div>
       `
     });
@@ -34,16 +43,16 @@ const sendNewCourseEmail = async (studentEmail, studentName, courseName, instruc
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <h2 style="color: #4F46E5;">New Course Available!</h2>
-          <p>Hi ${studentName},</p>
+          <p>Hi ${escapeHtml(studentName)},</p>
           <p>A new course has been added to our platform:</p>
           <div style="background-color: #F3F4F6; padding: 15px; border-radius: 5px; margin: 15px 0;">
-            <h3 style="margin-top: 0; color: #1F2937;">${courseName}</h3>
-            <p style="margin-bottom: 0; color: #666;">Instructor: ${instructorName}</p>
+            <h3 style="margin-top: 0; color: #1F2937;">${escapeHtml(courseName)}</h3>
+            <p style="margin-bottom: 0; color: #666;">Instructor: ${escapeHtml(instructorName)}</p>
           </div>
           <a href="${process.env.CLIENT_URL}/courses" style="display: inline-block; background-color: #4F46E5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; margin-top: 10px;">
             Browse Courses
           </a>
-          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${process.env.FROM_NAME} Team</p>
+          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${escapeHtml(process.env.FROM_NAME || 'EduFlow')} Team</p>
         </div>
       `
     });
@@ -61,16 +70,16 @@ const sendNewContentEmail = async (studentEmail, studentName, contentTitle, cour
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <h2 style="color: #4F46E5;">New Content Available!</h2>
-          <p>Hi ${studentName},</p>
+          <p>Hi ${escapeHtml(studentName)},</p>
           <p>New content has been added to your course:</p>
           <div style="background-color: #F3F4F6; padding: 15px; border-radius: 5px; margin: 15px 0;">
-            <h3 style="margin-top: 0; color: #1F2937;">${contentTitle}</h3>
-            <p style="margin-bottom: 0; color: #666;">Course: ${courseName}</p>
+            <h3 style="margin-top: 0; color: #1F2937;">${escapeHtml(contentTitle)}</h3>
+            <p style="margin-bottom: 0; color: #666;">Course: ${escapeHtml(courseName)}</p>
           </div>
           <a href="${process.env.CLIENT_URL}/student/courses" style="display: inline-block; background-color: #4F46E5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; margin-top: 10px;">
             View Content
           </a>
-          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${process.env.FROM_NAME} Team</p>
+          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${escapeHtml(process.env.FROM_NAME || 'EduFlow')} Team</p>
         </div>
       `
     });
@@ -89,17 +98,17 @@ const sendAssignmentGradedEmail = async (studentEmail, studentName, assignmentTi
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <h2 style="color: #4F46E5;">Assignment Graded</h2>
-          <p>Hi ${studentName},</p>
+          <p>Hi ${escapeHtml(studentName)},</p>
           <p>Your assignment has been graded:</p>
           <div style="background-color: #F3F4F6; padding: 15px; border-radius: 5px; margin: 15px 0;">
-            <h3 style="margin-top: 0; color: #1F2937;">${assignmentTitle}</h3>
-            <p style="color: #666;">Course: ${courseName}</p>
+            <h3 style="margin-top: 0; color: #1F2937;">${escapeHtml(assignmentTitle)}</h3>
+            <p style="color: #666;">Course: ${escapeHtml(courseName)}</p>
             <p style="margin-bottom: 0;">Grade: <strong style="color: ${gradeColor}; font-size: 24px;">${grade}%</strong></p>
           </div>
           <a href="${process.env.CLIENT_URL}/student/courses" style="display: inline-block; background-color: #4F46E5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; margin-top: 10px;">
             View Details
           </a>
-          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${process.env.FROM_NAME} Team</p>
+          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${escapeHtml(process.env.FROM_NAME || 'EduFlow')} Team</p>
         </div>
       `
     });
@@ -113,12 +122,12 @@ const sendCertificateReceivedEmail = async (studentEmail, studentName, courseNam
   try {
     await sendEmail({
       email: studentEmail,
-      subject: `🎉 Certificate Issued: ${courseName}`,
+      subject: `Certificate Issued: ${courseName}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #4F46E5;">🎉 Congratulations!</h2>
-          <p>Hi ${studentName},</p>
-          <p>You have successfully completed <strong>${courseName}</strong> and earned your certificate!</p>
+          <h2 style="color: #4F46E5;">Congratulations!</h2>
+          <p>Hi ${escapeHtml(studentName)},</p>
+          <p>You have successfully completed <strong>${escapeHtml(courseName)}</strong> and earned your certificate!</p>
           <div style="background-color: #F3F4F6; padding: 20px; border-radius: 5px; margin: 20px 0; text-align: center;">
             <img src="https://img.icons8.com/color/96/000000/certificate.png" alt="Certificate" style="width: 80px; height: 80px;"/>
             <p style="font-size: 18px; font-weight: bold; color: #1F2937; margin-top: 10px;">Certificate of Completion</p>
@@ -126,7 +135,7 @@ const sendCertificateReceivedEmail = async (studentEmail, studentName, courseNam
           <a href="${process.env.CLIENT_URL}/student/certificates" style="display: inline-block; background-color: #10B981; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; margin-top: 10px;">
             View Certificate
           </a>
-          <p style="margin-top: 20px; color: #666;">Congratulations on your achievement!<br>The ${process.env.FROM_NAME} Team</p>
+          <p style="margin-top: 20px; color: #666;">Congratulations on your achievement!<br>The ${escapeHtml(process.env.FROM_NAME || 'EduFlow')} Team</p>
         </div>
       `
     });
@@ -144,30 +153,30 @@ const sendMessageNotificationEmail = async (recipientEmail, recipientName, sende
       student: '#10B981'
     };
     const roleColor = roleColors[senderRole] || '#6B7280';
-    
+
     // Escape HTML and preserve line breaks
     const formattedContent = content
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/\n/g, '<br>');
-    
+
     await sendEmail({
       email: recipientEmail,
       subject: `New Message from ${senderName}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <h2 style="color: #4F46E5;">New Message Received</h2>
-          <p>Hi ${recipientName},</p>
-          <p>You have received a new message from <strong style="color: ${roleColor};">${senderName}</strong> (${senderRole}):</p>
+          <p>Hi ${escapeHtml(recipientName)},</p>
+          <p>You have received a new message from <strong style="color: ${roleColor};">${escapeHtml(senderName)}</strong> (${escapeHtml(senderRole)}):</p>
           <div style="background-color: #F3F4F6; padding: 15px; border-radius: 5px; margin: 15px 0; border-left: 4px solid ${roleColor};">
-            <h3 style="margin-top: 0; color: #1F2937;">${subject}</h3>
+            <h3 style="margin-top: 0; color: #1F2937;">${escapeHtml(subject)}</h3>
             <p style="margin-bottom: 0; color: #666; white-space: pre-wrap;">${formattedContent}</p>
           </div>
           <a href="${process.env.CLIENT_URL}/messages" style="display: inline-block; background-color: #4F46E5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; margin-top: 10px;">
             View in Messages
           </a>
-          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${process.env.FROM_NAME} Team</p>
+          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${escapeHtml(process.env.FROM_NAME || 'EduFlow')} Team</p>
         </div>
       `
     });
@@ -184,11 +193,11 @@ const sendNewDiscountEmail = async (instructorEmail, instructorName, courseName,
       subject: `Discount Approved: ${courseName}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #10B981;">🎉 Discount Approved!</h2>
-          <p>Hi ${instructorName},</p>
+          <h2 style="color: #10B981;">Discount Approved!</h2>
+          <p>Hi ${escapeHtml(instructorName)},</p>
           <p>Great news! Your discount request has been approved:</p>
           <div style="background-color: #F3F4F6; padding: 15px; border-radius: 5px; margin: 15px 0; border-left: 4px solid #10B981;">
-            <h3 style="margin-top: 0; color: #1F2937;">${courseName}</h3>
+            <h3 style="margin-top: 0; color: #1F2937;">${escapeHtml(courseName)}</h3>
             <p style="font-size: 24px; font-weight: bold; color: #10B981; margin: 10px 0;">${percentage}% OFF</p>
             <p style="margin-bottom: 0; color: #666;">Valid for ${days} days</p>
           </div>
@@ -196,7 +205,7 @@ const sendNewDiscountEmail = async (instructorEmail, instructorName, courseName,
           <a href="${process.env.CLIENT_URL}/instructor/courses" style="display: inline-block; background-color: #4F46E5; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; margin-top: 10px;">
             View Course
           </a>
-          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${process.env.FROM_NAME} Team</p>
+          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${escapeHtml(process.env.FROM_NAME || 'EduFlow')} Team</p>
         </div>
       `
     });
@@ -210,22 +219,22 @@ const sendDiscountAnnouncementEmail = async (studentEmail, studentName, courseNa
   try {
     await sendEmail({
       email: studentEmail,
-      subject: `🎉 Limited Time Offer: ${percentage}% OFF ${courseName}!`,
+      subject: `Limited Time Offer: ${percentage}% OFF ${courseName}!`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #EF4444;">🔥 Limited Time Discount!</h2>
-          <p>Hi ${studentName},</p>
+          <h2 style="color: #EF4444;">Limited Time Discount!</h2>
+          <p>Hi ${escapeHtml(studentName)},</p>
           <p>Great news! A course you might be interested in is now on sale:</p>
           <div style="background-color: #FEF2F2; padding: 20px; border-radius: 5px; margin: 15px 0; border: 2px solid #EF4444;">
-            <h3 style="margin-top: 0; color: #1F2937;">${courseName}</h3>
+            <h3 style="margin-top: 0; color: #1F2937;">${escapeHtml(courseName)}</h3>
             <p style="font-size: 32px; font-weight: bold; color: #EF4444; margin: 10px 0;">SAVE ${percentage}%</p>
-            <p style="color: #666; font-size: 14px;">⏰ Offer ends in ${days} days!</p>
+            <p style="color: #666; font-size: 14px;">Offer ends in ${days} days!</p>
           </div>
           <p style="color: #DC2626; font-weight: bold;">Don't miss this limited-time opportunity!</p>
           <a href="${process.env.CLIENT_URL}/courses" style="display: inline-block; background-color: #EF4444; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; margin-top: 10px; font-weight: bold;">
             Enroll Now
           </a>
-          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${process.env.FROM_NAME} Team</p>
+          <p style="margin-top: 20px; color: #666;">Best regards,<br>The ${escapeHtml(process.env.FROM_NAME || 'EduFlow')} Team</p>
         </div>
       `
     });
@@ -242,5 +251,6 @@ module.exports = {
   sendCertificateReceivedEmail,
   sendMessageNotificationEmail,
   sendNewDiscountEmail,
-  sendDiscountAnnouncementEmail
+  sendDiscountAnnouncementEmail,
+  escapeHtml
 };

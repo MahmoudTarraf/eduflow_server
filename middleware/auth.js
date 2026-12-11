@@ -1,12 +1,10 @@
-const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { verifyFirebaseToken } = require('../config/firebase');
 
 // Protect routes
 exports.protect = async (req, res, next) => {
   let token;
 
-  // SECURITY: Only accept JWT via Authorization header (Bearer). Query params are forbidden.
-  // Reason: tokens in URLs leak via logs/referrers/caches and weaken header-based controls.
   if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
     token = req.headers.authorization.split(' ')[1];
   }
@@ -29,19 +27,9 @@ exports.protect = async (req, res, next) => {
   }
 
   try {
-    // Verify token using the same secret strategy as generateToken
-    const secret = process.env.JWT_SECRET || (process.env.NODE_ENV !== 'production' ? 'development-insecure-secret' : null);
-
-    if (!secret) {
-      return res.status(500).json({
-        success: false,
-        message: 'Server configuration error. Please contact the administrator.'
-      });
-    }
-
-    const decoded = jwt.verify(token, secret);
-
-    req.user = await User.findById(decoded.id).select('-password');
+    const decodedToken = await verifyFirebaseToken(token);
+    
+    req.user = await User.findOne({ firebaseUid: decodedToken.uid }).select('-password');
     
     if (!req.user) {
       return res.status(401).json({
@@ -60,7 +48,6 @@ exports.protect = async (req, res, next) => {
       });
     }
 
-    // Check if user is banned (should not reach here but double-check)
     if (req.user.status === 'banned' || req.user.isBanned) {
       return res.status(403).json({
         success: false,
@@ -70,11 +57,9 @@ exports.protect = async (req, res, next) => {
       });
     }
 
-    // Suspended users can login and view, but cannot perform actions
-    // This check is done in checkSuspension middleware applied to write operations
-    
     next();
   } catch (error) {
+    console.error('Firebase token verification error:', error);
     return res.status(401).json({
       success: false,
       message: 'Not authorized to access this route'
@@ -94,13 +79,8 @@ exports.optionalProtect = async (req, res, next) => {
   }
 
   try {
-    const secret = process.env.JWT_SECRET || (process.env.NODE_ENV !== 'production' ? 'development-insecure-secret' : null);
-    if (!secret) {
-      return next();
-    }
-
-    const decoded = jwt.verify(token, secret);
-    const user = await User.findById(decoded.id).select('-password');
+    const decodedToken = await verifyFirebaseToken(token);
+    const user = await User.findOne({ firebaseUid: decodedToken.uid }).select('-password');
 
     if (!user) {
       return next();
@@ -151,12 +131,8 @@ exports.protectAllowQuery = async (req, res, next) => {
   }
 
   try {
-    const secret = process.env.JWT_SECRET || (process.env.NODE_ENV !== 'production' ? 'development-insecure-secret' : null);
-    if (!secret) {
-      return res.status(500).json({ success: false, message: 'Server configuration error' });
-    }
-    const decoded = require('jsonwebtoken').verify(token, secret);
-    req.user = await require('../models/User').findById(decoded.id).select('-password');
+    const decodedToken = await verifyFirebaseToken(token);
+    req.user = await require('../models/User').findOne({ firebaseUid: decodedToken.uid }).select('-password');
     if (!req.user) {
       return res.status(401).json({ success: false, message: 'No user found with this token' });
     }
@@ -168,6 +144,7 @@ exports.protectAllowQuery = async (req, res, next) => {
     }
     next();
   } catch (error) {
+    console.error('Firebase token verification error in allow query:', error);
     return res.status(401).json({ success: false, message: 'Not authorized to access this route' });
   }
 };

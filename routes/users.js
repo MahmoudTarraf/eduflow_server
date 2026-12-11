@@ -87,6 +87,22 @@ router.put('/profile', protect, requireStudentNotRestricted('changeProfile'), up
   body('school').optional({ checkFalsy: true }).trim().isLength({ max: 20 }).withMessage('School cannot exceed 20 characters').matches(/^[\p{L}\s]+$/u).withMessage('School can only contain letters and spaces')
 ], updateProfile);
 
+const { addFcmToken, removeFcmToken } = require('../controllers/users');
+
+// @desc    Register FCM token for push notifications
+// @route   POST /api/users/fcm-token
+// @access  Private
+router.post('/fcm-token', protect, [
+  body('token').notEmpty().withMessage('FCM token is required')
+], addFcmToken);
+
+// @desc    Remove FCM token
+// @route   DELETE /api/users/fcm-token
+// @access  Private
+router.delete('/fcm-token', protect, [
+  body('token').notEmpty().withMessage('FCM token is required')
+], removeFcmToken);
+
 // @desc    Request email change (one-time, sends verification code to new email)
 // @route   POST /api/users/change-email/request
 // @access  Private

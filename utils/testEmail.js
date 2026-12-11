@@ -16,5 +16,9 @@ async function testEmail() {
   }
 }
 
-// run test
-testEmail();
+// NOTE: testEmail() is intentionally NOT auto-invoked.
+// Run manually with: node -e "require('./utils/testEmail').testEmail()" (if exported)
+// or uncomment the line below for one-off manual testing.
+// testEmail();
+
+module.exports = { testEmail };

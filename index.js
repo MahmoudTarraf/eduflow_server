@@ -2,17 +2,15 @@ require('dotenv').config();
 const express = require('express');
 const http = require('http');
 const socketIO = require('socket.io');
-const jwt = require('jsonwebtoken');
-const bcrypt = require('bcryptjs');
 const cors = require('cors');
 const helmet = require('helmet');
-const { initTransporter } = require('./utils/sendEmail.js');
 const rateLimit = require('express-rate-limit');
 const path = require('path');
 const fs = require('fs');
 const { sendEmail } = require('./utils/sendEmail.js');
 
 const cookieParser = require('cookie-parser');
+const jwt = require('jsonwebtoken');
 // SECURITY: Run configuration sanity checks in development to catch unsafe defaults early.
 const { checkConfig, enforceCriticalConfig } = require('./utils/configCheck');
 checkConfig();
@@ -26,10 +24,6 @@ const home = require('./routes/home.js')
 
 // Connect to database
 connectDB();
-
-(async () => {
-  await initTransporter(); // ✅ runs once on startup
-})();
 
 
 const app = express();
@@ -58,7 +52,7 @@ const io = socketIO(server, {
 });
 
 // Socket.IO authentication middleware
-io.use((socket, next) => {
+io.use(async (socket, next) => {
   const token = socket.handshake.auth.token;
 
   if (!token) {
@@ -66,18 +60,22 @@ io.use((socket, next) => {
   }
 
   try {
-    const secret = process.env.JWT_SECRET || (process.env.NODE_ENV !== 'production' ? 'development-insecure-secret' : null);
-
-    if (!secret) {
-      return next(new Error('Authentication error: Server misconfigured'));
+    const { verifyFirebaseToken } = require('./config/firebase');
+    const User = require('./models/User');
+    
+    const decodedToken = await verifyFirebaseToken(token);
+    const user = await User.findOne({ firebaseUid: decodedToken.uid }).select('_id role email');
+    
+    if (!user) {
+      return next(new Error('Authentication error: User not found'));
     }
-
-    const decoded = jwt.verify(token, secret);
-    socket.userId = decoded.id;
-    socket.userRole = decoded.role;
-    socket.userEmail = decoded.email;
+    
+    socket.userId = user._id.toString();
+    socket.userRole = user.role;
+    socket.userEmail = user.email;
     next();
   } catch (err) {
+    console.error('Socket auth error:', err);
     return next(new Error('Authentication error: Invalid token'));
   }
 });
@@ -399,13 +397,13 @@ app.get('/', home);
 (async () => {
   try {
     const User = require('./models/User');
+    const { admin: firebaseAdmin } = require('./config/firebase');
     const email = process.env.ADMIN_EMAIL;
     const password = process.env.ADMIN_PASSWORD;
     const name = process.env.ADMIN_NAME || 'Primary Admin';
 
-    if (!email || !password) {
-      const msg = 'Admin bootstrap skipped: ADMIN_EMAIL and/or ADMIN_PASSWORD are not set.';
-      // SECURITY: In production we avoid verbose warnings that may leak env misconfigurations.
+    if (!email || !password || !firebaseAdmin) {
+      const msg = 'Admin bootstrap skipped: ADMIN_EMAIL, ADMIN_PASSWORD, or FIREBASE configs are not set.';
       if (process.env.NODE_ENV !== 'production') {
         console.warn(msg);
       } else {
@@ -414,25 +412,45 @@ app.get('/', home);
       return;
     }
 
-    let admin = await User.findActiveByEmail(email);
+    // Ensure Firebase user exists
+    let firebaseUid;
+    try {
+      const fbUser = await firebaseAdmin.auth().getUserByEmail(email);
+      firebaseUid = fbUser.uid;
+      
+      // Update password if force reset is requested
+      if (process.env.ADMIN_FORCE_RESET === 'true') {
+        await firebaseAdmin.auth().updateUser(firebaseUid, { password });
+      }
+    } catch (err) {
+      if (err.code === 'auth/user-not-found') {
+        const fbUser = await firebaseAdmin.auth().createUser({
+          email,
+          password,
+          emailVerified: true,
+          displayName: name
+        });
+        firebaseUid = fbUser.uid;
+      } else {
+        throw err;
+      }
+    }
+
+    let admin = await User.findByFirebaseUid(firebaseUid) || await User.findActiveByEmail(email);
     if (!admin) {
       await User.create({
         name,
         email,
-        password, // hashed by pre-save hook
+        firebaseUid,
         role: 'admin',
         isEmailVerified: true
       });
       console.log(`Admin account created for ${email}`);
     } else {
-      // Ensure role and email verification; only reset password if explicitly requested
       admin.role = 'admin';
       admin.isEmailVerified = true;
-
-      if (process.env.ADMIN_FORCE_RESET === 'true') {
-        admin.password = password; // hashed by pre-save hook
-      }
-
+      admin.firebaseUid = firebaseUid;
+      admin.password = undefined; // Clear old bcrypt password if present
       await admin.save();
       console.log(`Admin account ensured for ${email}${process.env.ADMIN_FORCE_RESET === 'true' ? ' (password reset from env)' : ''}`);
     }

@@ -66,8 +66,8 @@ exports.registerInstructor = async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(password, salt);
 
-    // Generate OTP
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    // Generate OTP using cryptographically secure random
+    const otp = String(require('crypto').randomInt(100000, 999999));
     const otpExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
     const now = new Date();
@@ -157,8 +157,24 @@ exports.verifyInstructorEmail = async (req, res) => {
       });
     }
 
+    // Check if account is locked due to too many failed OTP attempts
+    if (application.otpLockedUntil && application.otpLockedUntil > new Date()) {
+      const remainingMs = application.otpLockedUntil - new Date();
+      const remainingMin = Math.ceil(remainingMs / 60000);
+      return res.status(429).json({
+        success: false,
+        message: `Too many failed attempts. Try again in ${remainingMin} minute(s).`
+      });
+    }
+
     // Check if OTP matches and hasn't expired
     if (application.emailVerificationOTP !== otp) {
+      application.otpAttempts = (application.otpAttempts || 0) + 1;
+      if (application.otpAttempts >= 5) {
+        application.otpLockedUntil = new Date(Date.now() + 15 * 60 * 1000); // Lock for 15 minutes
+        application.otpAttempts = 0;
+      }
+      await application.save();
       return res.status(400).json({
         success: false,
         message: 'Invalid verification code'
@@ -176,6 +192,8 @@ exports.verifyInstructorEmail = async (req, res) => {
     application.emailVerified = true;
     application.emailVerificationOTP = undefined;
     application.emailVerificationExpires = undefined;
+    application.otpAttempts = 0;
+    application.otpLockedUntil = undefined;
     application.registrationProgress = 2;
     await application.save();
 
@@ -226,13 +244,15 @@ exports.resendInstructorOTP = async (req, res) => {
       });
     }
 
-    // Generate new OTP
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    // Generate new OTP using cryptographically secure random
+    const otp = String(require('crypto').randomInt(100000, 999999));
     const otpExpires = new Date(Date.now() + 10 * 60 * 1000);
 
     application.emailVerificationOTP = otp;
     application.emailVerificationExpires = otpExpires;
     application.lastOtpSentAt = new Date();
+    application.otpAttempts = 0;
+    application.otpLockedUntil = undefined;
     await application.save();
 
     // Send email
@@ -647,13 +667,46 @@ exports.approveApplication = async (req, res) => {
       });
     }
 
+    // Create Firebase user for the instructor (so they can log in via Firebase Auth)
+    let firebaseUid = null;
+    try {
+      const { admin: firebaseAdmin } = require('../config/firebase');
+      if (firebaseAdmin) {
+        // Generate a random temporary password; instructor will reset via "forgot password"
+        const tempPassword = require('crypto').randomBytes(16).toString('hex') + 'A1!';
+        const fbUser = await firebaseAdmin.auth().createUser({
+          email: application.email,
+          password: tempPassword,
+          emailVerified: true,
+          displayName: application.name
+        });
+        firebaseUid = fbUser.uid;
+        console.log(`[Instructor Approval] Firebase user created for ${application.email}`);
+      }
+    } catch (fbErr) {
+      // If user already exists in Firebase, try to fetch by email
+      if (fbErr.code === 'auth/email-already-exists') {
+        try {
+          const { admin: firebaseAdmin } = require('../config/firebase');
+          const existing = await firebaseAdmin.auth().getUserByEmail(application.email);
+          firebaseUid = existing.uid;
+          console.log(`[Instructor Approval] Linked existing Firebase user for ${application.email}`);
+        } catch (fetchErr) {
+          console.error('[Instructor Approval] Failed to fetch existing Firebase user:', fetchErr.message);
+        }
+      } else {
+        console.error('[Instructor Approval] Firebase user creation failed:', fbErr.message);
+      }
+    }
+
     // Create instructor user account
     // NOTE: New instructors start with NO courses. Courses are created later by the instructor
     // and are tied to exactly ONE instructor via the Course.instructor field
     const user = await User.create({
       name: application.name,
       email: application.email,
-      password: application.passwordHash, // Already hashed
+      firebaseUid: firebaseUid,
+      password: application.passwordHash, // Already hashed (legacy, kept for reference)
       phone: application.phone,
       country: application.country,
       role: 'instructor',
@@ -740,6 +793,7 @@ exports.approveApplication = async (req, res) => {
           <p>Great news! Your instructor application has been approved.</p>
           <p>You can now log in to your account and start creating courses.</p>
           <p><strong>Email:</strong> ${application.email}</p>
+          <p>To set your password, please use the "Forgot Password" link on the login page.</p>
           <p>Login at: ${constructClientUrl('/login')}</p>
           <br>
           <p>Your signed instructor agreement is attached to this email for your records. You can also view it anytime in your dashboard.</p>

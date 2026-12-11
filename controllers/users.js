@@ -2421,3 +2421,50 @@ exports.unbanUser = async (req, res) => {
       });
   }
 };
+// @desc    Add FCM token for push notifications
+// @route   POST /api/users/fcm-token
+// @access  Private
+exports.addFcmToken = async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ success: false, errors: errors.array() });
+    }
+
+    const { token } = req.body;
+    
+    // Add token if it doesn't already exist in the array
+    await User.findByIdAndUpdate(req.user.id, {
+      $addToSet: { fcmTokens: token }
+    });
+
+    res.json({ success: true, message: 'FCM token registered' });
+  } catch (error) {
+    console.error('Add FCM token error:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+// @desc    Remove FCM token
+// @route   DELETE /api/users/fcm-token
+// @access  Private
+exports.removeFcmToken = async (req, res) => {
+  try {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ success: false, errors: errors.array() });
+    }
+
+    const { token } = req.body;
+    
+    // Remove the specified token from the array
+    await User.findByIdAndUpdate(req.user.id, {
+      $pull: { fcmTokens: token }
+    });
+
+    res.json({ success: true, message: 'FCM token removed' });
+  } catch (error) {
+    console.error('Remove FCM token error:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};

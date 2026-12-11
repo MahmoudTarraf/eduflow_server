@@ -1,5 +1,4 @@
 const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
 
 // Fields that must only ever be present for instructor accounts
 const INSTRUCTOR_ONLY_FIELDS = [
@@ -77,10 +76,11 @@ const userSchema = new mongoose.Schema({
     maxlength: [20, 'School/University name cannot exceed 20 characters'],
     match: [/^[\p{L}\s]+$/u, 'School/University can only contain letters and spaces']
   },
-  password: {
+  firebaseUid: {
     type: String,
-    required: [true, 'Password is required'],
-    minlength: [6, 'Password must be at least 6 characters']
+    unique: true,
+    sparse: true,
+    index: true
   },
   role: {
     type: String,
@@ -134,13 +134,6 @@ const userSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
-  emailVerificationToken: String,
-  verificationResendCount: { type: Number, default: 0 },
-  verificationResendWindowStart: Date,
-  verificationResendBlockedUntil: Date,
-  resetPasswordToken: String,
-  resetPasswordOTP: String,
-  resetPasswordExpire: Date,
   enrolledCourses: [{
     course: {
       type: mongoose.Schema.ObjectId,
@@ -470,6 +463,10 @@ const userSchema = new mongoose.Schema({
     expiresAt: Date,
     deviceName: String,
     createdAt: { type: Date, default: Date.now }
+  }],
+  // FCM push notification tokens
+  fcmTokens: [{
+    type: String
   }]
 }, {
   timestamps: true
@@ -496,20 +493,9 @@ userSchema.statics.findActiveByEmail = function(email) {
   });
 };
 
-// Encrypt password before saving
-userSchema.pre('save', async function(next) {
-  if (!this.isModified('password')) {
-    return next();
-  }
-  // If password already appears to be a bcrypt hash, skip re-hashing
-  const alreadyHashed = typeof this.password === 'string' && this.password.startsWith('$2');
-  if (alreadyHashed) {
-    return next();
-  }
-  const salt = await bcrypt.genSalt(10);
-  this.password = await bcrypt.hash(this.password, salt);
-  next();
-});
+userSchema.statics.findByFirebaseUid = function(uid) {
+  return this.findOne({ firebaseUid: uid, isDeleted: { $ne: true }, status: { $ne: 'deleted' } });
+};
 
 // Strip instructor-only fields when updating non-instructor users via findOneAndUpdate / findByIdAndUpdate
 userSchema.pre('findOneAndUpdate', async function(next) {
@@ -548,10 +534,5 @@ userSchema.pre('findOneAndUpdate', async function(next) {
     next(err);
   }
 });
-
-// Match password
-userSchema.methods.matchPassword = async function(enteredPassword) {
-  return await bcrypt.compare(enteredPassword, this.password);
-};
 
 module.exports = mongoose.model('User', userSchema);

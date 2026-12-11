@@ -114,11 +114,13 @@ exports.login2FA = async (req, res) => {
 
     let userId;
     let weakPassword = false;
+    let originalFirebaseToken = null;
     if (twoFactorSession) {
       const secret = process.env.JWT_SECRET || (process.env.NODE_ENV !== 'production' ? 'development-insecure-secret' : null);
       const decoded = jwt.verify(twoFactorSession, secret);
       if (!decoded || !decoded.twofa) return res.status(400).json({ success: false, message: 'Invalid 2FA session' });
       userId = decoded.id;
+      originalFirebaseToken = decoded.firebaseToken || null;
       if (typeof decoded.weakPassword === 'boolean') {
         weakPassword = decoded.weakPassword;
       }
@@ -142,9 +144,11 @@ exports.login2FA = async (req, res) => {
     const ok = speakeasy.totp.verify({ secret: base32, encoding: 'base32', token: code, window: 1 });
     if (!ok) return res.status(400).json({ success: false, message: 'Invalid 2FA code' });
 
-    // Create JWT
-    const generateToken = require('../utils/generateToken');
-    const token = generateToken(user._id);
+    // Use the original Firebase token stored in the 2FA session
+    if (!originalFirebaseToken) {
+      return res.status(400).json({ success: false, message: '2FA session expired or missing Firebase token. Please login again.' });
+    }
+    const token = originalFirebaseToken;
 
     // Optional: remember device
     if (rememberDevice) {

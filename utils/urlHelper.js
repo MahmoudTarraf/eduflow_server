@@ -51,15 +51,6 @@ const constructUploadPath = (folder, filename) => {
 };
 
 /**
- * Construct email verification URL
- * @param {string} token - Verification token
- * @returns {string} Full verification URL
- */
-const constructVerificationUrl = (token) => {
-  return `${getServerUrl()}/api/auth/verify-email/${token}`;
-};
-
-/**
  * Construct client-side redirect URL
  * @param {string} path - Client path (e.g., '/login', '/verify-success')
  * @returns {string} Full client URL
@@ -74,6 +65,5 @@ module.exports = {
   getClientUrl,
   constructFileUrl,
   constructUploadPath,
-  constructVerificationUrl,
   constructClientUrl
 };
