@@ -18,8 +18,6 @@ const {
   getProfile,
   updateProfile,
   deleteAccount,
-  getPendingRegistrations,
-  deletePendingRegistration,
   banUser,
   unbanUser,
   suspendUser,
@@ -132,16 +130,6 @@ router.get('/instructors', protect, authorize('admin'), getInstructors);
 // @route   GET /api/users/instructors/pending
 // @access  Private (Admin)
 router.get('/instructors/pending', protect, authorize('admin'), getPendingInstructors);
-
-// @desc    Get pending registrations
-// @route   GET /api/users/pending-registrations
-// @access  Private (Admin)
-router.get('/pending-registrations', protect, authorize('admin'), getPendingRegistrations);
-
-// @desc    Delete pending registration
-// @route   DELETE /api/users/pending-registrations/:id
-// @access  Private (Admin)
-router.delete('/pending-registrations/:id', protect, authorize('admin'), deletePendingRegistration);
 
 // @desc    Approve instructor
 // @route   PUT /api/users/instructors/:id/approve

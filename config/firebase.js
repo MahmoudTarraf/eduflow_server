@@ -3,7 +3,7 @@ const admin = require('firebase-admin');
 // Initialize Firebase Admin SDK
 const initializeFirebaseAdmin = () => {
   try {
-    if (admin.apps.length > 0) {
+    if (admin.getApps().length > 0) {
       return admin;
     }
 

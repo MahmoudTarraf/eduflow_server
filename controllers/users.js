@@ -1,6 +1,5 @@
 const { validationResult } = require('express-validator');
 const User = require('../models/User');
-const PendingRegistration = require('../models/PendingRegistration');
 const EmailChangeRequest = require('../models/EmailChangeRequest');
 const { sendInstructorApprovalEmail } = require('../utils/emailNotifications');
 const { sendEmail } = require('../utils/sendEmail');
@@ -649,10 +648,8 @@ exports.deleteUser = async (req, res) => {
     const Rating = require('../models/Rating');
     const Progress = require('../models/Progress');
     const Submission = require('../models/Submission');
-    const PendingRegistration = require('../models/PendingRegistration');
 
-    // Cleanup pending registration
-    await PendingRegistration.deleteMany({ email: user.email });
+    // PendingRegistration cleanup removed - model no longer exists (Firebase auth handles registration)
 
     if (user.role === 'student') {
       const ratedCourseIds = await Rating.find({ student: userId }).distinct('course');
@@ -984,12 +981,9 @@ exports.updateProfile = async (req, res) => {
           });
         }
 
-        const [existingUserWithPhone, existingPendingWithPhone] = await Promise.all([
-          User.findOne({ phone: newPhone, _id: { $ne: user._id } }),
-          PendingRegistration.findOne({ phone: newPhone })
-        ]);
+        const existingUserWithPhone = await User.findOne({ phone: newPhone, _id: { $ne: user._id } });
 
-        if (existingUserWithPhone || existingPendingWithPhone) {
+        if (existingUserWithPhone) {
           return res.status(400).json({
             success: false,
             message: 'Phone number already exists'
@@ -1087,10 +1081,7 @@ exports.requestEmailChange = async (req, res) => {
       });
     }
 
-    const [maybeExistingUser, existingPending] = await Promise.all([
-      User.findActiveByEmail(normalizedEmail),
-      PendingRegistration.findOne({ email: normalizedEmail })
-    ]);
+    const maybeExistingUser = await User.findActiveByEmail(normalizedEmail);
 
     const existingUser = maybeExistingUser && maybeExistingUser._id.toString() !== user._id.toString()
       ? maybeExistingUser
@@ -1248,16 +1239,13 @@ exports.verifyEmailChange = async (req, res) => {
       });
     }
 
-    const [maybeExistingUserVerify, existingPending] = await Promise.all([
-      User.findActiveByEmail(normalizedEmail),
-      PendingRegistration.findOne({ email: normalizedEmail })
-    ]);
+    const maybeExistingUserVerify = await User.findActiveByEmail(normalizedEmail);
 
     const existingUser = maybeExistingUserVerify && maybeExistingUserVerify._id.toString() !== user._id.toString()
       ? maybeExistingUserVerify
       : null;
 
-    if (existingUser || existingPending) {
+    if (existingUser) {
       return res.status(400).json({
         success: false,
         message: 'This email is already in use'
@@ -1310,10 +1298,8 @@ exports.deleteAccount = async (req, res) => {
     const Rating = require('../models/Rating');
     const Progress = require('../models/Progress');
     const Submission = require('../models/Submission');
-    const PendingRegistration = require('../models/PendingRegistration');
 
-    // Delete any pending registrations for this email
-    await PendingRegistration.deleteMany({ email: user.email });
+    // PendingRegistration cleanup removed - model no longer exists (Firebase auth handles registration)
 
     if (user.role === 'student') {
       // Delete student-specific data

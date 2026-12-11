@@ -2,7 +2,6 @@ const mongoose = require('mongoose');
 const fs = require('fs');
 const path = require('path');
 const User = require('../models/User');
-const PendingRegistration = require('../models/PendingRegistration');
 const AdminLog = require('../models/AdminLog');
 const Message = require('../models/Message');
 const Notification = require('../models/Notification');
@@ -47,9 +46,7 @@ exports.runCleanup = async (req, res) => {
     );
     summary.clearedVerificationTokens = verifyResult.modifiedCount || 0;
 
-    // 3) PendingRegistration expiration handled by TTL index; optionally force delete very old (>7d) stragglers
-    const cutoff7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    await PendingRegistration.deleteMany({ createdAt: { $lte: cutoff7d } }).catch(() => {});
+    // 3) PendingRegistration cleanup removed - model no longer exists (Firebase auth handles registration)
 
     // 4) Optionally delete AdminLog older than logsDays (if provided)
     if (!isNaN(logsDays) && logsDays > 0) {
