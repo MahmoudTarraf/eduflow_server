@@ -1,65 +1,65 @@
-const admin = require('firebase-admin');
+const { initializeApp, getApps, cert } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getMessaging } = require('firebase-admin/messaging');
 
 // Initialize Firebase Admin SDK
 const initializeFirebaseAdmin = () => {
   try {
-    if (admin.getApps().length > 0) {
-      return admin;
+    const existingApps = getApps();
+    if (existingApps.length > 0) {
+      return existingApps[0];
     }
 
     // Determine credentials source
-    let credential;
-    
     if (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) {
       // Use environment variables (preferred for production/Render)
       const privateKey = process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n');
-      
-      credential = admin.credential.cert({
-        projectId: process.env.FIREBASE_PROJECT_ID,
-        clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-        privateKey: privateKey,
+
+      const app = initializeApp({
+        credential: cert({
+          projectId: process.env.FIREBASE_PROJECT_ID,
+          clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+          privateKey: privateKey,
+        }),
       });
       console.log('Firebase Admin initialized with environment variables');
+      return app;
     } else {
       console.warn('Firebase Admin credentials not found in environment variables.');
       console.warn('Firebase functionality (auth verification) will fail until configured.');
-      // We don't throw here to allow the server to start, but auth will fail when used
       return null;
     }
-
-    admin.initializeApp({
-      credential
-    });
-
-    return admin;
   } catch (error) {
-    console.error('Firebase Admin initialization error:', error);
+    console.error('Firebase Admin initialization error:', error.message);
     return null;
   }
 };
 
-const firebaseAdmin = initializeFirebaseAdmin();
+const firebaseApp = initializeFirebaseAdmin();
 
-/**
- * Verifies a Firebase ID token and returns the decoded token
- * @param {string} idToken - Firebase ID token
- * @returns {Promise<Object>} Decoded token
- */
+// Backward-compatible admin namespace object for consumers that call admin.auth() / admin.messaging()
+const admin = firebaseApp ? {
+  auth: () => getAuth(firebaseApp),
+  messaging: () => getMessaging(firebaseApp),
+} : null;
+
 const verifyFirebaseToken = async (idToken) => {
-  if (!firebaseAdmin) {
+  if (!firebaseApp) {
     throw new Error('Firebase Admin SDK is not initialized');
   }
-
   try {
-    const decodedToken = await firebaseAdmin.auth().verifyIdToken(idToken);
+    const auth = getAuth(firebaseApp);
+    const decodedToken = await auth.verifyIdToken(idToken);
     return decodedToken;
   } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
-    throw new Error('Invalid or expired Firebase token');
+    console.error('Firebase token verification error:', error);
+    return null;
   }
 };
 
 module.exports = {
-  admin: firebaseAdmin,
-  verifyFirebaseToken
+  admin,
+  firebaseApp,
+  verifyFirebaseToken,
+  initializeFirebaseAdmin,
 };
