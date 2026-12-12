@@ -327,3 +327,113 @@ exports.requireInstructorNotRestricted = (permissionKey) => {
     }
   };
 };
+
+// Extract a Firebase ID token from the Authorization header or request body (firebaseToken)
+const extractFirebaseToken = (req) => {
+  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
+    return req.headers.authorization.split(' ')[1];
+  }
+  if (req.body && req.body.firebaseToken) {
+    return req.body.firebaseToken;
+  }
+  return null;
+};
+
+// Verify a Firebase ID token WITHOUT requiring a MongoDB User to exist yet.
+// Used during instructor onboarding, where the applicant has a Firebase account
+// but no User record until admin approval. Sets req.firebase = { uid, email, email_verified }.
+exports.requireFirebaseIdentity = async (req, res, next) => {
+  const token = extractFirebaseToken(req);
+  if (!token) {
+    return res.status(401).json({
+      success: false,
+      message: 'Not authorized: missing Firebase token'
+    });
+  }
+
+  try {
+    const decodedToken = await verifyFirebaseToken(token);
+    if (!decodedToken) {
+      return res.status(401).json({
+        success: false,
+        message: 'Not authorized: invalid Firebase token'
+      });
+    }
+
+    req.firebase = {
+      uid: decodedToken.uid,
+      email: decodedToken.email,
+      email_verified: decodedToken.email_verified === true
+    };
+    next();
+  } catch (error) {
+    console.error('Firebase identity verification error:', error);
+    return res.status(401).json({
+      success: false,
+      message: 'Not authorized: invalid Firebase token'
+    });
+  }
+};
+
+// Require a verified Firebase identity AND a verified instructor application.
+// Resolves the application from the (trusted) token email, never from the request body,
+// so onboarding steps cannot be bypassed by tampering with client state.
+exports.requireVerifiedInstructorApplication = async (req, res, next) => {
+  const token = extractFirebaseToken(req);
+  if (!token) {
+    return res.status(401).json({
+      success: false,
+      message: 'Not authorized: missing Firebase token'
+    });
+  }
+
+  try {
+    const decodedToken = await verifyFirebaseToken(token);
+    if (!decodedToken) {
+      return res.status(401).json({
+        success: false,
+        message: 'Not authorized: invalid Firebase token'
+      });
+    }
+
+    if (decodedToken.email_verified !== true) {
+      return res.status(403).json({
+        success: false,
+        message: 'Please verify your email first',
+        step: 'verify'
+      });
+    }
+
+    const InstructorApplication = require('../models/InstructorApplication');
+    const application = await InstructorApplication.findOne({ email: decodedToken.email });
+
+    if (!application) {
+      return res.status(404).json({
+        success: false,
+        message: 'Instructor application not found'
+      });
+    }
+
+    if (!application.emailVerified) {
+      return res.status(403).json({
+        success: false,
+        message: 'Please verify your email first',
+        step: 'verify'
+      });
+    }
+
+    req.firebase = {
+      uid: decodedToken.uid,
+      email: decodedToken.email,
+      email_verified: true
+    };
+    req.instructorApplication = application;
+    next();
+  } catch (error) {
+    console.error('Instructor application verification error:', error);
+    return res.status(401).json({
+      success: false,
+      message: 'Not authorized: invalid Firebase token'
+    });
+  }
+};

@@ -13,9 +13,16 @@ const instructorApplicationSchema = new mongoose.Schema({
     lowercase: true,
     trim: true
   },
+  // Legacy field: passwords are now managed by Firebase Auth, so this is
+  // only populated for applications created before the Firebase migration.
   passwordHash: {
     type: String,
-    required: true
+    required: false
+  },
+  firebaseUid: {
+    type: String,
+    sparse: true,
+    index: true
   },
   phone: {
     type: String,

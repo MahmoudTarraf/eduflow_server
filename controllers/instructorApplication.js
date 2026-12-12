@@ -11,81 +11,83 @@ const fs = require('fs');
 const path = require('path');
 const { isPasswordStrong } = require('../utils/passwordStrength');
 
-// @desc    Register instructor (Step 1)
+// @desc    Register instructor (Step 1) - stores the profile and links the Firebase UID.
+//          The Firebase account is created client-side; email verification is handled by
+//          Firebase (sendEmailVerification), not by a server-sent OTP.
 // @route   POST /api/auth/register-instructor
-// @access  Public
+// @access  Private (Firebase identity required; email may be unverified at this stage)
 exports.registerInstructor = async (req, res) => {
   try {
-    const { name, email, password, phone, country, expertise, profilePhoto } = req.body;
+    const { name, phone, country, expertise, profilePhoto } = req.body;
+    const firebaseEmail = req.firebase?.email;
+    const firebaseUid = req.firebase?.uid;
+    const tokenVerified = req.firebase?.email_verified === true;
 
-    if (isDisposableEmail(email)) {
+    if (!firebaseEmail || !firebaseUid) {
+      return res.status(401).json({
+        success: false,
+        message: 'Not authorized: missing Firebase identity'
+      });
+    }
+
+    if (isDisposableEmail(firebaseEmail)) {
       return res.status(400).json({
         success: false,
         message: 'Disposable or temporary email addresses are not allowed. Please use a real email address.'
       });
     }
 
-    if (!isPasswordStrong(password)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Password does not meet security requirements. It must be at least 12 characters and include uppercase, lowercase, number, and special character.'
-      });
-    }
-
-    // Check if application already exists
-    const existingApplication = await InstructorApplication.findOne({ email });
-    if (existingApplication) {
-      // If email is not verified, delete the old application and allow re-registration
-      if (!existingApplication.emailVerified) {
-        await InstructorApplication.findByIdAndDelete(existingApplication._id);
-        console.log(`[Instructor Registration] Deleted unverified application for ${email}`);
-      } else {
-        // Return current progress information for verified applications
+    // If a full User already exists for this email, surface resume/conflict state
+    const existingUser = await User.findActiveByEmail(firebaseEmail);
+    if (existingUser) {
+      if (existingUser.role === 'instructor' && existingUser.instructorStatus === 'approved') {
         return res.status(200).json({
           success: true,
           isExisting: true,
-          registrationProgress: existingApplication.registrationProgress,
-          emailVerified: existingApplication.emailVerified,
-          status: existingApplication.status,
-          name: existingApplication.name,
-          message: 'Application in progress. Redirecting to current step...'
+          alreadyApproved: true,
+          emailVerified: true,
+          registrationProgress: 5,
+          status: 'approved',
+          name: existingUser.name,
+          message: 'Your instructor account has already been approved. Please log in.'
         });
       }
-    }
-
-    // Check if user already exists (ignore soft-deleted users)
-    const existingUser = await User.findActiveByEmail(email);
-    if (existingUser) {
       return res.status(400).json({
         success: false,
         message: 'A user with this email already exists'
       });
     }
 
-    // Hash password
-    const salt = await bcrypt.genSalt(10);
-    const passwordHash = await bcrypt.hash(password, salt);
+    let application = await InstructorApplication.findOne({ email: firebaseEmail });
+    const isExisting = !!application;
 
-    // Generate OTP using cryptographically secure random
-    const otp = String(require('crypto').randomInt(100000, 999999));
-    const otpExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-
-    const now = new Date();
-
-    // Create application
-    const application = await InstructorApplication.create({
-      name,
-      email,
-      passwordHash,
-      phone,
-      country,
-      expertise,
-      profilePhoto,
-      emailVerificationOTP: otp,
-      emailVerificationExpires: otpExpires,
-      registrationProgress: 1,
-      lastOtpSentAt: now
-    });
+    if (!application) {
+      application = await InstructorApplication.create({
+        name,
+        email: firebaseEmail,
+        firebaseUid,
+        phone,
+        country,
+        expertise,
+        profilePhoto,
+        emailVerified: tokenVerified,
+        registrationProgress: tokenVerified ? 2 : 1
+      });
+    } else {
+      // Idempotent upsert: refresh profile fields and link the Firebase UID.
+      // Never regress a verified application back to unverified.
+      application.name = name || application.name;
+      application.phone = phone || application.phone;
+      application.country = country || application.country;
+      if (Array.isArray(expertise) && expertise.length) application.expertise = expertise;
+      if (profilePhoto) application.profilePhoto = profilePhoto;
+      application.firebaseUid = firebaseUid;
+      if (tokenVerified) {
+        application.emailVerified = true;
+        application.registrationProgress = Math.max(application.registrationProgress || 1, 2);
+      }
+      await application.save();
+    }
 
     // Notify admins that pending instructor application counts changed
     try {
@@ -98,32 +100,16 @@ exports.registerInstructor = async (req, res) => {
       console.error('Failed to emit pending summary update after instructor registration:', e.message);
     }
 
-    // Send verification email
-    try {
-      await sendEmail({
-        email: application.email,
-        subject: 'Verify Your Email - EduFlow Instructor Registration',
-        html: `
-          <h2>Welcome to EduFlow!</h2>
-          <p>Hi ${application.name},</p>
-          <p>Thank you for applying to become an instructor on EduFlow. Please verify your email address using the code below:</p>
-          <div style="background: #f3f4f6; padding: 20px; border-radius: 8px; text-align: center; margin: 20px 0;">
-            <h1 style="color: #4f46e5; font-size: 32px; letter-spacing: 5px; margin: 0;">${otp}</h1>
-          </div>
-          <p>This code will expire in 10 minutes.</p>
-          <p>If you didn't request this, please ignore this email.</p>
-          <br>
-          <p>Best regards,<br>EduFlow Team</p>
-        `
-      });
-    } catch (emailError) {
-      console.error('Failed to send verification email:', emailError);
-      // Continue anyway - user can request resend
-    }
-
-    res.status(201).json({
+    res.status(isExisting ? 200 : 201).json({
       success: true,
-      message: 'Application created. Please check your email for verification code.'
+      isExisting,
+      registrationProgress: application.registrationProgress,
+      emailVerified: application.emailVerified,
+      status: application.status,
+      name: application.name,
+      message: application.emailVerified
+        ? 'Email verified. Continue with your application.'
+        : 'Application created. Please check your email to verify your address.'
     });
   } catch (error) {
     console.error('Register instructor error:', error);
@@ -134,14 +120,31 @@ exports.registerInstructor = async (req, res) => {
   }
 };
 
-// @desc    Verify instructor email (Step 2)
+// @desc    Confirm instructor email verification (Step 2)
+//          Re-validates the Firebase ID token server-side. The client must have completed
+//          Firebase email verification (reload() => emailVerified) before calling this.
 // @route   POST /api/auth/verify-instructor-email
-// @access  Public
+// @access  Private (Firebase identity required; token must be email-verified)
 exports.verifyInstructorEmail = async (req, res) => {
   try {
-    const { email, otp } = req.body;
+    const firebaseEmail = req.firebase?.email;
 
-    const application = await InstructorApplication.findOne({ email });
+    if (!firebaseEmail) {
+      return res.status(401).json({
+        success: false,
+        message: 'Not authorized: missing Firebase identity'
+      });
+    }
+
+    if (req.firebase.email_verified !== true) {
+      return res.status(403).json({
+        success: false,
+        message: 'Please verify your email first',
+        step: 'verify'
+      });
+    }
+
+    const application = await InstructorApplication.findOne({ email: firebaseEmail });
 
     if (!application) {
       return res.status(404).json({
@@ -150,52 +153,19 @@ exports.verifyInstructorEmail = async (req, res) => {
       });
     }
 
-    if (application.emailVerified) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email already verified'
-      });
-    }
-
-    // Check if account is locked due to too many failed OTP attempts
-    if (application.otpLockedUntil && application.otpLockedUntil > new Date()) {
-      const remainingMs = application.otpLockedUntil - new Date();
-      const remainingMin = Math.ceil(remainingMs / 60000);
-      return res.status(429).json({
-        success: false,
-        message: `Too many failed attempts. Try again in ${remainingMin} minute(s).`
-      });
-    }
-
-    // Check if OTP matches and hasn't expired
-    if (application.emailVerificationOTP !== otp) {
-      application.otpAttempts = (application.otpAttempts || 0) + 1;
-      if (application.otpAttempts >= 5) {
-        application.otpLockedUntil = new Date(Date.now() + 15 * 60 * 1000); // Lock for 15 minutes
-        application.otpAttempts = 0;
+    // Idempotent: already-verified accounts succeed without side effects.
+    if (!application.emailVerified) {
+      application.emailVerified = true;
+      application.emailVerificationOTP = undefined;
+      application.emailVerificationExpires = undefined;
+      application.otpAttempts = 0;
+      application.otpLockedUntil = undefined;
+      if (!application.firebaseUid) {
+        application.firebaseUid = req.firebase.uid;
       }
+      application.registrationProgress = Math.max(application.registrationProgress || 1, 2);
       await application.save();
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid verification code'
-      });
     }
-
-    if (application.emailVerificationExpires < new Date()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Verification code expired'
-      });
-    }
-
-    // Update application
-    application.emailVerified = true;
-    application.emailVerificationOTP = undefined;
-    application.emailVerificationExpires = undefined;
-    application.otpAttempts = 0;
-    application.otpLockedUntil = undefined;
-    application.registrationProgress = 2;
-    await application.save();
 
     // Notify admins that pending instructor application counts changed
     try {
@@ -205,12 +175,13 @@ exports.verifyInstructorEmail = async (req, res) => {
         await emitPendingSummaryUpdate(io);
       }
     } catch (e) {
-      console.error('Failed to emit pending summary update after application approval:', e.message);
+      console.error('Failed to emit pending summary update after email verification:', e.message);
     }
 
     res.json({
       success: true,
-      message: 'Email verified successfully'
+      message: 'Email verified successfully',
+      registrationProgress: application.registrationProgress
     });
   } catch (error) {
     console.error('Verify instructor email error:', error);
@@ -221,88 +192,23 @@ exports.verifyInstructorEmail = async (req, res) => {
   }
 };
 
-// @desc    Resend verification OTP
-// @route   POST /api/auth/resend-instructor-otp
-// @access  Public
-exports.resendInstructorOTP = async (req, res) => {
-  try {
-    const { email } = req.body;
-
-    const application = await InstructorApplication.findOne({ email });
-
-    if (!application) {
-      return res.status(404).json({
-        success: false,
-        message: 'Application not found'
-      });
-    }
-
-    if (application.emailVerified) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email already verified'
-      });
-    }
-
-    // Generate new OTP using cryptographically secure random
-    const otp = String(require('crypto').randomInt(100000, 999999));
-    const otpExpires = new Date(Date.now() + 10 * 60 * 1000);
-
-    application.emailVerificationOTP = otp;
-    application.emailVerificationExpires = otpExpires;
-    application.lastOtpSentAt = new Date();
-    application.otpAttempts = 0;
-    application.otpLockedUntil = undefined;
-    await application.save();
-
-    // Send email
-    await sendEmail({
-      email: application.email,
-      subject: 'New Verification Code - EduFlow',
-      html: `
-        <h2>New Verification Code</h2>
-        <p>Hi ${application.name},</p>
-        <p>Your new verification code is:</p>
-        <div style="background: #f3f4f6; padding: 20px; border-radius: 8px; text-align: center; margin: 20px 0;">
-          <h1 style="color: #4f46e5; font-size: 32px; letter-spacing: 5px; margin: 0;">${otp}</h1>
-        </div>
-        <p>This code will expire in 10 minutes.</p>
-      `
-    });
-
-    res.json({
-      success: true,
-      message: 'New verification code sent'
-    });
-  } catch (error) {
-    console.error('Resend OTP error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error'
-    });
-  }
-};
+// NOTE: Server-side OTP resend removed. Email verification is handled by Firebase
+// (sendEmailVerification on the client); there is no OTP resend endpoint anymore.
 
 // @desc    Generate instructor agreement PDF (Step 3)
 // @route   POST /api/instructor/generate-agreement
-// @access  Public
+// @access  Private (verified instructor applicant; resolved from Firebase token)
 exports.generateAgreement = async (req, res) => {
   try {
-    const { email, name, signature } = req.body;
+    const { signature } = req.body;
+    const application = req.instructorApplication;
+    const email = application.email;
+    const name = application.name;
 
-    const application = await InstructorApplication.findOne({ email });
-
-    if (!application) {
-      return res.status(404).json({
-        success: false,
-        message: 'Application not found'
-      });
-    }
-
-    if (!application.emailVerified) {
+    if (!signature) {
       return res.status(400).json({
         success: false,
-        message: 'Please verify your email first'
+        message: 'Signature is required'
       });
     }
 
@@ -550,19 +456,11 @@ exports.generateAgreement = async (req, res) => {
 
 // @desc    Save introduction video (Step 4)
 // @route   POST /api/instructor/save-intro-video
-// @access  Public
+// @access  Private (verified instructor applicant; resolved from Firebase token)
 exports.saveIntroVideo = async (req, res) => {
   try {
-    const { email, videoUrl } = req.body;
-
-    const application = await InstructorApplication.findOne({ email });
-
-    if (!application) {
-      return res.status(404).json({
-        success: false,
-        message: 'Application not found'
-      });
-    }
+    const { videoUrl } = req.body;
+    const application = req.instructorApplication;
 
     if (!application.agreementPdfUrl) {
       return res.status(400).json({
@@ -667,36 +565,37 @@ exports.approveApplication = async (req, res) => {
       });
     }
 
-    // Create Firebase user for the instructor (so they can log in via Firebase Auth)
-    let firebaseUid = null;
+    // Resolve the instructor's Firebase UID. New applicants already have a Firebase
+    // account (created at registration), so link it. Only for legacy applications
+    // without one do we create a user (with a temporary password + reset email).
+    let firebaseUid = application.firebaseUid || null;
+    let usedTempPassword = false;
     try {
       const { admin: firebaseAdmin } = require('../config/firebase');
-      if (firebaseAdmin) {
-        // Generate a random temporary password; instructor will reset via "forgot password"
-        const tempPassword = require('crypto').randomBytes(16).toString('hex') + 'A1!';
-        const fbUser = await firebaseAdmin.auth().createUser({
-          email: application.email,
-          password: tempPassword,
-          emailVerified: true,
-          displayName: application.name
-        });
-        firebaseUid = fbUser.uid;
-        console.log(`[Instructor Approval] Firebase user created for ${application.email}`);
-      }
-    } catch (fbErr) {
-      // If user already exists in Firebase, try to fetch by email
-      if (fbErr.code === 'auth/email-already-exists') {
+      if (firebaseAdmin && !firebaseUid) {
         try {
-          const { admin: firebaseAdmin } = require('../config/firebase');
           const existing = await firebaseAdmin.auth().getUserByEmail(application.email);
           firebaseUid = existing.uid;
           console.log(`[Instructor Approval] Linked existing Firebase user for ${application.email}`);
         } catch (fetchErr) {
-          console.error('[Instructor Approval] Failed to fetch existing Firebase user:', fetchErr.message);
+          if (fetchErr.code === 'auth/user-not-found') {
+            const tempPassword = require('crypto').randomBytes(16).toString('hex') + 'A1!';
+            const fbUser = await firebaseAdmin.auth().createUser({
+              email: application.email,
+              password: tempPassword,
+              emailVerified: true,
+              displayName: application.name
+            });
+            firebaseUid = fbUser.uid;
+            usedTempPassword = true;
+            console.log(`[Instructor Approval] Created Firebase user (legacy fallback) for ${application.email}`);
+          } else {
+            throw fetchErr;
+          }
         }
-      } else {
-        console.error('[Instructor Approval] Firebase user creation failed:', fbErr.message);
       }
+    } catch (fbErr) {
+      console.error('[Instructor Approval] Firebase linking failed:', fbErr.message);
     }
 
     // Create instructor user account
@@ -706,7 +605,7 @@ exports.approveApplication = async (req, res) => {
       name: application.name,
       email: application.email,
       firebaseUid: firebaseUid,
-      password: application.passwordHash, // Already hashed (legacy, kept for reference)
+      ...(application.passwordHash ? { password: application.passwordHash } : {}), // legacy only; Firebase owns the password now
       phone: application.phone,
       country: application.country,
       role: 'instructor',
@@ -793,7 +692,7 @@ exports.approveApplication = async (req, res) => {
           <p>Great news! Your instructor application has been approved.</p>
           <p>You can now log in to your account and start creating courses.</p>
           <p><strong>Email:</strong> ${application.email}</p>
-          <p>To set your password, please use the "Forgot Password" link on the login page.</p>
+          ${usedTempPassword ? '<p>To set your password, please use the "Forgot Password" link on the login page.</p>' : ''}
           <p>Login at: ${constructClientUrl('/login')}</p>
           <br>
           <p>Your signed instructor agreement is attached to this email for your records. You can also view it anytime in your dashboard.</p>
@@ -836,15 +735,15 @@ exports.approveApplication = async (req, res) => {
 
 // @desc    Delete incomplete instructor application (allows restart)
 // @route   DELETE /api/auth/instructor-application
-// @access  Public
+// @access  Private (Firebase identity required; application resolved from token email)
 exports.deleteIncompleteApplication = async (req, res) => {
   try {
-    const { email } = req.body;
+    const email = req.firebase?.email;
 
     if (!email) {
-      return res.status(400).json({
+      return res.status(401).json({
         success: false,
-        message: 'Email is required'
+        message: 'Not authorized: missing Firebase identity'
       });
     }
 
@@ -948,29 +847,13 @@ exports.rejectApplication = async (req, res) => {
 // @access  Public
 exports.uploadIntroVideo = async (req, res) => {
   try {
-    const { email } = req.body;
-
-    if (!email) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email is required'
-      });
-    }
+    const application = req.instructorApplication;
+    const email = application.email;
 
     if (!req.file) {
       return res.status(400).json({
         success: false,
         message: 'Video file is required'
-      });
-    }
-
-    // Find the application
-    const application = await InstructorApplication.findOne({ email });
-
-    if (!application) {
-      return res.status(404).json({
-        success: false,
-        message: 'Application not found'
       });
     }
 

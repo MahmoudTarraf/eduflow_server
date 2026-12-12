@@ -1,12 +1,16 @@
 const express = require('express');
 const router = express.Router();
-const { protect, authorize } = require('../middleware/auth');
+const {
+  protect,
+  authorize,
+  requireFirebaseIdentity,
+  requireVerifiedInstructorApplication
+} = require('../middleware/auth');
 const scanFile = require('../middleware/scanFile');
 const { uploadLectureVideo, handleDynamicUploadError } = require('../middleware/uploadDynamic');
 const {
   registerInstructor,
   verifyInstructorEmail,
-  resendInstructorOTP,
   generateAgreement,
   saveIntroVideo,
   getPendingApplications,
@@ -16,17 +20,18 @@ const {
   uploadIntroVideo
 } = require('../controllers/instructorApplication');
 
-// Public routes
-router.post('/register-instructor', registerInstructor);
-router.post('/verify-instructor-email', verifyInstructorEmail);
-router.post('/resend-instructor-otp', resendInstructorOTP);
-router.delete('/instructor-application', deleteIncompleteApplication);
+// Instructor onboarding — Firebase identity required (email may be unverified at Step 1/2)
+router.post('/register-instructor', requireFirebaseIdentity, registerInstructor);
+router.post('/verify-instructor-email', requireFirebaseIdentity, verifyInstructorEmail);
+// NOTE: /resend-instructor-otp removed — verification email is sent by Firebase (client-side).
+router.delete('/instructor-application', requireFirebaseIdentity, deleteIncompleteApplication);
 
-// Instructor application routes (public during registration)
-router.post('/instructor/generate-agreement', generateAgreement);
-router.post('/instructor/save-intro-video', saveIntroVideo);
-// Uses uploadDynamic (memoryStorage when USE_YOUTUBE=true, USE_LOCAL_STORAGE=false)
-router.post('/instructor/upload-intro-video', uploadLectureVideo.single('video'), scanFile, uploadIntroVideo, handleDynamicUploadError);
+// Instructor application steps — require verified Firebase identity + verified application
+router.post('/instructor/generate-agreement', requireVerifiedInstructorApplication, generateAgreement);
+router.post('/instructor/save-intro-video', requireVerifiedInstructorApplication, saveIntroVideo);
+// Uses uploadDynamic (memoryStorage when USE_YOUTUBE=true, USE_LOCAL_STORAGE=false).
+// Auth guard runs before multer so unauthorized requests never upload a file.
+router.post('/instructor/upload-intro-video', requireVerifiedInstructorApplication, uploadLectureVideo.single('video'), scanFile, uploadIntroVideo, handleDynamicUploadError);
 
 // Admin routes
 router.get('/admin/instructor-applications', protect, authorize('admin'), getPendingApplications);
