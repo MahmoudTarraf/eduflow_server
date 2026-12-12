@@ -418,9 +418,16 @@ app.get('/', home);
       const fbUser = await firebaseAdmin.auth().getUserByEmail(email);
       firebaseUid = fbUser.uid;
       
-      // Update password if force reset is requested
+      // Update password if force reset is requested, and ensure email is marked verified
+      const updateData = {};
       if (process.env.ADMIN_FORCE_RESET === 'true') {
-        await firebaseAdmin.auth().updateUser(firebaseUid, { password });
+        updateData.password = password;
+      }
+      if (!fbUser.emailVerified) {
+        updateData.emailVerified = true;
+      }
+      if (Object.keys(updateData).length > 0) {
+        await firebaseAdmin.auth().updateUser(firebaseUid, updateData);
       }
     } catch (err) {
       if (err.code === 'auth/user-not-found') {
